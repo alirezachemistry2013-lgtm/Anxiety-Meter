@@ -1,0 +1,300 @@
+import streamlit as st
+import cv2
+import mediapipe as mp
+import plotly.express as px
+from datetime import datetime
+import numpy as np
+
+
+# =========================================================
+# Configuration
+# =========================================================
+st.set_page_config(
+    page_title="Anxiety Meter",
+    page_icon="🧠",
+    layout="wide"
+)
+
+st.markdown(
+    """
+    <style>
+    .stApp {
+        background-color: #101827;
+        color: white;
+    }
+
+    h1, h2, h3 {
+        color: white;
+    }
+
+    div.stButton > button {
+        background-color: #16A394;
+        color: white;
+        border: none;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True
+)
+
+# Store questionnaire results for the current app session.
+if "history" not in st.session_state:
+    st.session_state.history = []
+
+
+# =========================================================
+# Sidebar navigation
+# =========================================================
+st.sidebar.title("🧠 Anxiety Meter")
+
+page = st.sidebar.radio(
+    "Navigation",
+    [
+        "Home",
+        "Questionnaire",
+        "Camera Analysis",
+        "History",
+        "About"
+    ]
+)
+
+
+# =========================================================
+# Home
+# =========================================================
+if page == "Home":
+    st.title("🧠 Anxiety Meter")
+    st.subheader("Understand your emotional state")
+
+    st.write(
+        "Anxiety Meter is a personal self-monitoring application "
+        "designed to help users reflect on and track their "
+        "self-reported experiences."
+    )
+
+    st.divider()
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.info("📝 Questionnaire")
+        st.write("Complete a short self-reflection questionnaire.")
+
+    with col2:
+        st.info("📷 Camera Analysis")
+        st.write("Use computer vision to locate facial landmarks.")
+
+    st.caption(
+        "This educational application is not a medical diagnostic "
+        "tool. Questionnaire scores and facial images cannot diagnose "
+        "anxiety or determine a person's emotional state."
+    )
+
+
+# =========================================================
+# Questionnaire
+# =========================================================
+elif page == "Questionnaire":
+    st.title("Anxiety Questionnaire")
+    st.write(
+        "Choose the response that best describes your experience. "
+        "For each question, 0 means 'Never' and 4 means 'Very often'."
+    )
+
+    questions = [
+        "How often do you feel worried?",
+        "Do you feel worried right now?",
+        "How often do you feel restless?",
+        "How often do you have difficulty relaxing?",
+        "How often do you feel overwhelmed?"
+    ]
+
+    answers = []
+
+    for index, question in enumerate(questions):
+        answer = st.slider(
+            question,
+            min_value=0,
+            max_value=4,
+            value=0,
+            step=1,
+            key=f"question_{index}"
+        )
+        answers.append(answer)
+
+    if st.button("Calculate Result", type="primary"):
+        score = int(sum(answers))
+
+        result = {
+            "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "score": score
+        }
+        st.session_state.history.append(result)
+
+        st.metric("Self-reported score", f"{score} / 20")
+        st.write(
+            "This is an experimental self-reflection score only. "
+            "It is not a validated clinical assessment or diagnosis."
+        )
+
+
+# =========================================================
+# Camera Analysis
+# =========================================================
+elif page == "Camera Analysis":
+    st.title("Camera Analysis")
+
+    st.write(
+        "Take a picture to try MediaPipe facial-landmark detection. "
+        "The feature identifies landmark locations only; it does not "
+        "infer anxiety, mood, or any mental-health condition."
+    )
+
+    camera_image = st.camera_input("Take a picture")
+
+    if camera_image is not None:
+        file_bytes = np.frombuffer(camera_image.getvalue(), dtype=np.uint8)
+
+        image_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+
+        if image_bgr is None:
+            st.error("The image could not be decoded. Please try again.")
+        else:
+            image_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+
+            st.image(
+                image_rgb,
+                caption="Captured image",
+                use_container_width=True
+            )
+
+            # MediaPipe's legacy Face Mesh API is used when available.
+            # Some newer MediaPipe installations do not expose mp.solutions.
+            if hasattr(mp, "solutions"):
+                try:
+                    with mp.solutions.face_mesh.FaceMesh(
+                        static_image_mode=True,
+                        max_num_faces=1,
+                        refine_landmarks=True,
+                        min_detection_confidence=0.5
+                    ) as face_mesh:
+
+                        results = face_mesh.process(image_rgb)
+
+                    if results.multi_face_landmarks:
+                        annotated_image = image_rgb.copy()
+
+                        for face_landmarks in results.multi_face_landmarks:
+                            mp.solutions.drawing_utils.draw_landmarks(
+                                image=annotated_image,
+                                landmark_list=face_landmarks,
+                                connections=mp.solutions.face_mesh.FACEMESH_CONTOURS,
+                                landmark_drawing_spec=None,
+                                connection_drawing_spec=(
+                                    mp.solutions.drawing_styles
+                                    .get_default_face_mesh_contours_style()
+                                )
+                            )
+
+                        st.image(
+                            annotated_image,
+                            caption="MediaPipe facial landmarks",
+                            use_container_width=True
+                        )
+                        st.success("Facial landmarks detected.")
+                    else:
+                        st.info(
+                            "No face was detected. Try another image "
+                            "with the face clearly visible."
+                        )
+
+                except Exception as error:
+                    st.error(
+                        "MediaPipe could not process this image. "
+                        "Check that your MediaPipe installation supports "
+                        "the Face Mesh API."
+                    )
+                    st.code(str(error))
+            else:
+                st.warning(
+                    "Your installed MediaPipe version does not expose "
+                    "the legacy mp.solutions API. Install a compatible "
+                    "version as described below, or update this section "
+                    "to use the MediaPipe Tasks API."
+                )
+
+
+# =========================================================
+# History
+# =========================================================
+elif page == "History":
+    st.title("History")
+
+    history = st.session_state.history
+
+    if not history:
+        st.info(
+            "No questionnaire results have been saved in this session yet."
+        )
+    else:
+        st.write("Your questionnaire results from this app session:")
+
+        scores = [item["score"] for item in history]
+        dates = [item["date"] for item in history]
+
+        chart_data = {
+            "Date": dates,
+            "Self-reported score": scores
+        }
+
+        figure = px.line(
+            chart_data,
+            x="Date",
+            y="Self-reported score",
+            markers=True,
+            title="Self-reported questionnaire scores over time"
+        )
+        figure.update_layout(
+            yaxis_range=[0, 20],
+            xaxis_title="Date and time",
+            yaxis_title="Score (0–20)"
+        )
+
+        st.plotly_chart(figure, use_container_width=True)
+
+        st.dataframe(
+            history,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        if st.button("Clear session history"):
+            st.session_state.history = []
+            st.rerun()
+
+
+# =========================================================
+# About
+# =========================================================
+elif page == "About":
+    st.title("About Anxiety Meter")
+
+    st.write(
+        """
+        Anxiety Meter is an educational self-monitoring project.
+
+        **Technologies used:**
+        - Python
+        - Streamlit
+        - OpenCV
+        - MediaPipe
+        - NumPy
+        - Plotly
+        """
+    )
+
+    st.caption(
+        "History is stored in Streamlit's session state and is cleared "
+        "when the session ends. This version does not save results "
+        "permanently to a database."
+    )
